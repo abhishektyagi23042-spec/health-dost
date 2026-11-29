@@ -1,9 +1,9 @@
 // [records] Add Records Dialog component for uploading patient medical records via file, USB drive, or scanner.
 import { useState, useEffect, useRef } from 'react'
 import { PDFDocument } from 'pdf-lib'
-import { ref, uploadBytes, uploadBytesResumable } from 'firebase/storage'
 import { collection, addDoc, serverTimestamp } from 'firebase/firestore'
-import { db, storage } from '../lib/firebase'
+import { db } from '../lib/firebase'
+import { uploadStorageFile } from '../lib/supabase'
 
 const SERVER_URL = import.meta.env.VITE_SOCKET_URL || 'http://localhost:5175'
 
@@ -470,16 +470,13 @@ export default function AddRecordsDialog({
 
       try {
         const storagePath = `patients/${patientId}/records/${timestamp}_${categorySlug}.pdf`
-        const storageRef = ref(storage, storagePath)
 
-        // Upload using uploadBytes with a 6-second timeout
+        // Upload to Supabase Storage with a 6-second timeout
         const timeoutPromise = new Promise((_, reject) =>
           setTimeout(() => reject(new Error('Cloud upload timed out')), 6000)
         )
 
-        const uploadTask = uploadBytes(storageRef, pdfBlob, {
-          contentType: 'application/pdf',
-        })
+        const uploadTask = uploadStorageFile(storagePath, pdfBlob, 'application/pdf')
         uploadTaskRef.current = uploadTask
 
         await Promise.race([uploadTask, timeoutPromise])

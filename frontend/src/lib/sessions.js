@@ -1,6 +1,6 @@
 import { doc, getDoc, writeBatch, arrayRemove } from 'firebase/firestore'
-import { ref, deleteObject } from 'firebase/storage'
-import { db, storage } from './firebase'
+import { db } from './firebase'
+import { deleteStorageFile } from './supabase'
 
 /**
  * Delete a session document, remove its id from the parent patient's
@@ -31,8 +31,7 @@ export async function deleteSessionAndAssets({ patientId, sessionId }) {
 
   if (screenshotPath) {
     try {
-      const storageRef = ref(storage, screenshotPath)
-      await deleteObject(storageRef)
+      await deleteStorageFile(screenshotPath)
     } catch {
       // Ignore screenshot deletion failures; Firestore state is already consistent
     }

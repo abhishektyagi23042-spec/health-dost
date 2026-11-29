@@ -2,9 +2,8 @@
 import { useState, useRef, useEffect } from 'react'
 // [records] Added collection, getDocs, deleteDoc for medical records
 import { doc, getDoc, collection, getDocs, deleteDoc } from 'firebase/firestore'
-// [records] Added deleteObject for record storage deletion
-import { ref, getDownloadURL, deleteObject } from 'firebase/storage'
-import { db, storage } from '../lib/firebase'
+import { db } from '../lib/firebase'
+import { getStorageFileUrl, deleteStorageFile } from '../lib/supabase'
 import { deleteSessionAndAssets } from '../lib/sessions'
 
 const ICON_SIZE = 24
@@ -122,7 +121,7 @@ export default function CloudHistory({
     let url = data.screenshotUrl
     if (!url && data.screenshotPath) {
       try {
-        url = await getDownloadURL(ref(storage, data.screenshotPath))
+        url = await getStorageFileUrl(data.screenshotPath)
       } catch {
         onShowMessage?.('Could not connect to server')
         return
@@ -172,35 +171,35 @@ export default function CloudHistory({
     }
   }, [viewMode, patientId])
 
-  // [records] View PDF via on-demand getDownloadURL in overlay
+  // [records] View PDF via on-demand URL in overlay
   async function handleViewPdf(record) {
     if (!record?.storagePath) return
     try {
-      const url = await getDownloadURL(ref(storage, record.storagePath))
+      const url = await getStorageFileUrl(record.storagePath)
       setPdfOverlay({ ...record, url })
     } catch {
       onShowMessage?.('Could not fetch document link')
     }
   }
 
-  // [records] Download PDF via on-demand getDownloadURL
+  // [records] Download PDF via on-demand URL
   async function handleDownloadPdf(record) {
     if (!record?.storagePath) return
     try {
-      const url = await getDownloadURL(ref(storage, record.storagePath))
+      const url = await getStorageFileUrl(record.storagePath)
       window.open(url, '_blank')
     } catch {
       onShowMessage?.('Could not open document')
     }
   }
 
-  // [records] Delete record from Firebase Storage and Firestore
+  // [records] Delete record from Supabase Storage and Firestore
   async function executeDeleteRecord(record) {
     if (!patientId || !record?.id) return
     try {
       if (record.storagePath) {
         try {
-          await deleteObject(ref(storage, record.storagePath))
+          await deleteStorageFile(record.storagePath)
         } catch {}
       }
       await deleteDoc(doc(db, 'patients', patientId, 'records', record.id))
@@ -326,12 +325,12 @@ export default function CloudHistory({
       {/* [records] PDF Preview Overlay */}
       {pdfOverlay && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3"
           aria-modal="true"
           role="dialog"
           aria-labelledby="pdf-overlay-title"
         >
-          <div className="bg-white rounded-2xl shadow-xl max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden">
+          <div className="bg-white rounded-2xl shadow-xl w-full h-full flex flex-col overflow-hidden">
             <div className="shrink-0 flex items-center justify-between gap-3 px-4 py-3 border-b border-slate-200">
               <div className="min-w-0">
                 <h2 id="pdf-overlay-title" className="font-['Space_Grotesk'] text-[18px] font-bold text-[#2d3035] truncate">
@@ -358,11 +357,11 @@ export default function CloudHistory({
                 </button>
               </div>
             </div>
-            <div className="flex-1 min-h-[500px] p-2 bg-slate-100">
+            <div className="flex-1 min-h-0 flex flex-col p-2 bg-slate-100">
               <iframe
                 src={pdfOverlay.url}
                 title={pdfOverlay.title || 'Medical Record PDF'}
-                className="w-full h-full border-0 rounded-lg bg-white"
+                className="w-full flex-1 h-full border-0 rounded-lg bg-white"
               />
             </div>
           </div>

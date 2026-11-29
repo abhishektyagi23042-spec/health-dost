@@ -1,8 +1,8 @@
 import { useState, useRef, useEffect } from 'react'
 import html2canvas from 'html2canvas'
-import { ref, uploadBytes, getDownloadURL } from 'firebase/storage'
 import { doc, getDoc, writeBatch, arrayUnion, serverTimestamp } from 'firebase/firestore'
-import { storage, db } from '../lib/firebase'
+import { db } from '../lib/firebase'
+import { uploadStorageFile, getStorageFileUrl } from '../lib/supabase'
 import { generateSessionId } from '../lib/idUtils'
 import {
   getBmiStatus,
@@ -412,9 +412,8 @@ export default function Dashboard({
       if (blob) {
         try {
           const uploadPromise = (async () => {
-            const storageRef = ref(storage, screenshotPath)
-            await uploadBytes(storageRef, blob)
-            return await getDownloadURL(storageRef)
+            await uploadStorageFile(screenshotPath, blob, blob.type || 'image/jpeg')
+            return await getStorageFileUrl(screenshotPath)
           })()
           const uploadTimeout = new Promise((_, rej) =>
             setTimeout(() => rej(new Error('Storage upload timeout')), 3500)

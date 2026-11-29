@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ref, uploadBytes, getDownloadURL } from 'firebase/storage'
 import {
   arrayUnion,
   collection,
@@ -13,7 +12,8 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore'
-import { db, storage } from '../lib/firebase'
+import { db } from '../lib/firebase'
+import { uploadStorageFile, getStorageFileUrl } from '../lib/supabase'
 import { normalizePatientId } from '../lib/idUtils'
 
 const SERVER_URL = import.meta.env.VITE_SOCKET_URL || 'http://localhost:5175'
@@ -131,9 +131,8 @@ export default function OfflineSync({ onBack, onShowMessage }) {
       let screenshotUrl = ''
       if (data.screenshotBase64) {
         const blob = base64ToBlob(data.screenshotBase64)
-        const storageRef = ref(storage, screenshotPath)
-        await uploadBytes(storageRef, blob)
-        screenshotUrl = await getDownloadURL(storageRef)
+        await uploadStorageFile(screenshotPath, blob, blob.type || 'image/jpeg')
+        screenshotUrl = await getStorageFileUrl(screenshotPath)
       }
 
       const cloudPayload = {
@@ -291,13 +290,12 @@ export default function OfflineSync({ onBack, onShowMessage }) {
       const categorySlug = String(metadata?.category || 'record').toLowerCase().replace(/[^a-z0-9]+/g, '-')
       const storagePath = `patients/${targetPatientId}/records/${timestamp}_${categorySlug}.pdf`
 
-      // 1. Upload PDF to Storage with safe timeout
-      const storageRef = ref(storage, storagePath)
+      // 1. Upload PDF to Supabase Storage with safe timeout
       const storageTimeout = new Promise((_, reject) =>
         setTimeout(() => reject(new Error('Cloud storage upload timed out')), 10000)
       )
       await Promise.race([
-        uploadBytes(storageRef, pdfBlob, { contentType: 'application/pdf' }),
+        uploadStorageFile(storagePath, pdfBlob, 'application/pdf'),
         storageTimeout,
       ])
 

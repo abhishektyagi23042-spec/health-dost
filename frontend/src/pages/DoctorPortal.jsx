@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { collection, getDocs, doc, getDoc } from 'firebase/firestore'
-import { ref, getDownloadURL } from 'firebase/storage'
-import { db, storage } from '../lib/firebase'
+import { db } from '../lib/firebase'
+import { getStorageFileUrl } from '../lib/supabase'
 import { getBmiStatus } from '../lib/vitals'
 import { listAppointments } from '../lib/appointments'
 
@@ -176,7 +176,7 @@ export default function DoctorPortal({ doctorInfo, onLogout, onOpenPatientHistor
     let url = s.screenshotUrl
     if (!url && s.screenshotPath) {
       try {
-        url = await getDownloadURL(ref(storage, s.screenshotPath))
+        url = await getStorageFileUrl(s.screenshotPath)
       } catch {
         onShowMessage?.('Could not load screenshot')
         return
@@ -193,7 +193,7 @@ export default function DoctorPortal({ doctorInfo, onLogout, onOpenPatientHistor
   async function handleViewRecordPdf(record) {
     if (!record?.storagePath) return
     try {
-      const url = await getDownloadURL(ref(storage, record.storagePath))
+      const url = await getStorageFileUrl(record.storagePath)
       setPdfOverlay({ ...record, url })
     } catch {
       onShowMessage?.('Could not fetch document link')
@@ -515,7 +515,7 @@ export default function DoctorPortal({ doctorInfo, onLogout, onOpenPatientHistor
                                 type="button"
                                 onClick={async () => {
                                   try {
-                                    const u = await getDownloadURL(ref(storage, rec.storagePath))
+                                    const u = await getStorageFileUrl(rec.storagePath)
                                     window.open(u, '_blank')
                                   } catch {
                                     onShowMessage?.('Could not open file')
@@ -656,11 +656,11 @@ export default function DoctorPortal({ doctorInfo, onLogout, onOpenPatientHistor
       {/* PDF Overlay */}
       {pdfOverlay && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3"
           aria-modal="true"
           role="dialog"
         >
-          <div className="bg-white rounded-2xl shadow-xl max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden">
+          <div className="bg-white rounded-2xl shadow-xl w-full h-full flex flex-col overflow-hidden">
             <div className="shrink-0 flex items-center justify-between px-4 py-3 border-b border-slate-200 bg-slate-50">
               <div className="min-w-0">
                 <h2 className="font-['Space_Grotesk'] text-[16px] font-bold text-[#2d3035] truncate">
@@ -687,11 +687,11 @@ export default function DoctorPortal({ doctorInfo, onLogout, onOpenPatientHistor
                 </button>
               </div>
             </div>
-            <div className="flex-1 min-h-[480px] p-2 bg-slate-100">
+            <div className="flex-1 min-h-0 flex flex-col p-2 bg-slate-100">
               <iframe
                 src={pdfOverlay.url}
                 title="Medical Record PDF"
-                className="w-full h-full border-0 rounded-lg bg-white"
+                className="w-full flex-1 h-full border-0 rounded-lg bg-white"
               />
             </div>
           </div>
