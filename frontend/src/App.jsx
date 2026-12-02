@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react'
-import { doc, getDoc, setDoc, serverTimestamp, collection, query, where, getDocs } from 'firebase/firestore'
+import { doc, getDoc, setDoc, deleteDoc, serverTimestamp, collection, query, where, getDocs } from 'firebase/firestore'
 import { db } from './lib/firebase'
 import { normalizePatientId } from './lib/idUtils'
 import Dashboard from './pages/Dashboard'
@@ -9,7 +9,45 @@ import Appointments from './pages/Appointments'
 import DoctorPortal from './pages/DoctorPortal'
 import VirtualKeyboard from './components/VirtualKeyboard'
 
-function WelcomeScreen({ onNewPatient, onExistingPatient, onDoctorLogin, onOfflineGuest, onSyncOffline, onExitApp }) {
+const ADMIN_PASSWORD = import.meta.env.VITE_ADMIN_PASSWORD || 'admin123'
+
+function PasswordInput({ value, onChange, placeholder = '••••••••', autoComplete, className = '', wrapperClassName = 'w-full' }) {
+  const [visible, setVisible] = useState(false)
+  return (
+    <div className={`relative ${wrapperClassName}`}>
+      <input
+        type={visible ? 'text' : 'password'}
+        value={value}
+        onChange={onChange}
+        placeholder={placeholder}
+        autoComplete={autoComplete}
+        className={`w-full pr-9 ${className}`}
+      />
+      <button
+        type="button"
+        onClick={() => setVisible((v) => !v)}
+        aria-label={visible ? 'Hide password' : 'Show password'}
+        title={visible ? 'Hide password' : 'Show password'}
+        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-800 cursor-pointer p-0.5"
+      >
+        {visible ? (
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4">
+            <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94" />
+            <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" />
+            <line x1="1" y1="1" x2="23" y2="23" />
+          </svg>
+        ) : (
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4">
+            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+            <circle cx="12" cy="12" r="3" />
+          </svg>
+        )}
+      </button>
+    </div>
+  )
+}
+
+function WelcomeScreen({ onNewPatient, onExistingPatient, onDoctorLogin, onOfflineGuest, onSyncOffline, onAdmin, onExitApp }) {
   return (
     <div className="flex-1 flex items-start justify-center px-12 pt-0">
       <div className="bg-white rounded-xl shadow-lg px-8 py-8 w-full max-w-xl">
@@ -50,6 +88,12 @@ function WelcomeScreen({ onNewPatient, onExistingPatient, onDoctorLogin, onOffli
             className="py-3 px-3 bg-[#ebddfa] text-[#2d3035] font-medium rounded-lg hover:bg-[#E0C8FF] transition-colors text-center text-sm"
           >
             Exit App
+          </button>
+          <button
+            onClick={onAdmin}
+            className="col-span-3 py-2.5 px-3 bg-[#3F215D] text-white font-medium rounded-lg hover:bg-[#4e2b72] transition-colors text-center text-sm cursor-pointer"
+          >
+            Admin
           </button>
         </div>
       </div>
@@ -429,6 +473,267 @@ function LoginScreen({ onBack, onLoginSuccess, onShowMessage }) {
   )
 }
 
+function AdminScreen({ onBack, onShowMessage }) {
+  const [unlocked, setUnlocked] = useState(false)
+  const [adminPass, setAdminPass] = useState('')
+  const [doctors, setDoctors] = useState([])
+  const [loadingList, setLoadingList] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [deletingId, setDeletingId] = useState(null)
+  const [doctorId, setDoctorId] = useState('')
+  const [name, setName] = useState('')
+  const [specialty, setSpecialty] = useState('')
+  const [pass, setPass] = useState('')
+
+  async function loadDoctors() {
+    setLoadingList(true)
+    try {
+      const snap = await getDocs(collection(db, 'doctors'))
+      const list = []
+      snap.forEach((d) => {
+        const data = d.data() || {}
+        list.push({
+          docId: d.id,
+          id: String(data.id || d.id),
+          name: data.name || d.id,
+          specialty: data.specialty || '',
+        })
+      })
+      list.sort((a, b) => a.name.localeCompare(b.name))
+      setDoctors(list)
+    } catch (err) {
+      onShowMessage?.(err?.message || 'Failed to load doctors')
+    } finally {
+      setLoadingList(false)
+    }
+  }
+
+  useEffect(() => {
+    if (unlocked) {
+      loadDoctors()
+    }
+  }, [unlocked])
+
+  function handleAdminUnlock(e) {
+    e.preventDefault()
+    if (!adminPass.trim()) {
+      onShowMessage?.('Please enter Admin password.')
+      return
+    }
+    if (adminPass === ADMIN_PASSWORD) {
+      setUnlocked(true)
+      setAdminPass('')
+    } else {
+      onShowMessage?.('Incorrect admin password.')
+    }
+  }
+
+  async function handleAddDoctor(e) {
+    e.preventDefault()
+    const cleanId = doctorId.trim()
+    const cleanName = name.trim()
+    const cleanSpecialty = specialty.trim()
+    const cleanPass = pass.trim()
+
+    if (!cleanId || !cleanName || !cleanPass) {
+      onShowMessage?.('Doctor ID, Name, and Password/PIN are required.')
+      return
+    }
+    if (cleanId.includes('/')) {
+      onShowMessage?.('Doctor ID cannot contain "/".')
+      return
+    }
+
+    setSaving(true)
+    try {
+      await setDoc(doc(db, 'doctors', cleanId), {
+        id: cleanId,
+        name: cleanName,
+        specialty: cleanSpecialty,
+        role: 'doctor',
+        pass: cleanPass,
+        createdAt: serverTimestamp(),
+      })
+      setDoctorId('')
+      setName('')
+      setSpecialty('')
+      setPass('')
+      onShowMessage?.(`Added ${cleanName}`)
+      await loadDoctors()
+    } catch (err) {
+      onShowMessage?.(err?.message || 'Failed to add doctor')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function handleRemoveDoctor(docItem) {
+    if (!docItem?.docId) return
+    setDeletingId(docItem.docId)
+    try {
+      await deleteDoc(doc(db, 'doctors', docItem.docId))
+      setDoctors((prev) => prev.filter((d) => d.docId !== docItem.docId))
+      onShowMessage?.(`Removed ${docItem.name}`)
+    } catch (err) {
+      onShowMessage?.(err?.message || 'Failed to remove doctor')
+    } finally {
+      setDeletingId(null)
+    }
+  }
+
+  if (!unlocked) {
+    return (
+      <div className="flex-1 flex items-start justify-center px-12 pt-0 min-h-0">
+        <div className="bg-white rounded-xl shadow-lg px-10 py-7 w-full max-w-xl shrink-0">
+          <div className="flex items-center justify-between mb-6">
+            <h1 className="font-['Space_Grotesk'] text-[24px] leading-[30px] text-[#2d3035] font-bold">
+              Admin Login
+            </h1>
+            <span className="text-xs font-semibold px-2.5 py-1 bg-[#ebddfa] text-[#7e42ba] rounded-full">
+              Protected
+            </span>
+          </div>
+          <form className="space-y-5" onSubmit={handleAdminUnlock}>
+            <div className="flex items-center gap-3">
+              <div className="w-36 shrink-0">
+                <label className="inline-block px-2.5 py-1 bg-[#E0F2E0] text-[#1E6F5C] text-xs font-medium rounded-md w-fit">
+                  Admin Password
+                </label>
+              </div>
+              <PasswordInput
+                wrapperClassName="flex-1"
+                value={adminPass}
+                onChange={(e) => setAdminPass(e.target.value)}
+                placeholder="••••••••"
+                autoComplete="current-password"
+                className="px-2.5 py-1.5 text-sm bg-white border-2 border-[#7e42ba] rounded-md text-[#2d3035] placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#7e42ba]"
+              />
+            </div>
+            <div className="flex gap-6 pt-3">
+              <button
+                type="submit"
+                className="flex-1 py-3.5 px-8 text-sm bg-[#ebddfa] text-[#2d3035] font-medium rounded-lg hover:bg-[#E0C8FF] transition-colors cursor-pointer"
+              >
+                Unlock Admin
+              </button>
+              <button
+                type="button"
+                onClick={onBack}
+                className="flex-1 py-3.5 px-8 text-sm bg-[#ebddfa] text-[#2d3035] font-medium rounded-lg hover:bg-[#E0C8FF] transition-colors cursor-pointer"
+              >
+                Back
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex-1 flex items-start justify-center px-8 pt-0 min-h-0 overflow-auto pb-6">
+      <div className="bg-white rounded-xl shadow-lg px-8 py-6 w-full max-w-3xl shrink-0 flex flex-col gap-5">
+        <div className="flex items-center justify-between">
+          <h1 className="font-['Space_Grotesk'] text-[22px] leading-[28px] text-[#2d3035] font-bold">
+            Admin – Manage Doctors
+          </h1>
+          <button
+            type="button"
+            onClick={onBack}
+            className="px-3.5 py-1.5 rounded-lg border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+          >
+            Back
+          </button>
+        </div>
+
+        <form onSubmit={handleAddDoctor} className="grid grid-cols-2 gap-3 bg-slate-50 p-4 rounded-xl border border-slate-200">
+          <input
+            type="text"
+            value={doctorId}
+            onChange={(e) => setDoctorId(e.target.value)}
+            placeholder="Doctor ID (e.g. doc_sharma) *"
+            className="px-3 py-2 rounded-lg border border-slate-300 text-sm text-[#2d3035] bg-white focus:outline-none focus:ring-2 focus:ring-[#7e42ba]"
+          />
+          <input
+            type="text"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="Full Name (e.g. Dr. Sharma) *"
+            className="px-3 py-2 rounded-lg border border-slate-300 text-sm text-[#2d3035] bg-white focus:outline-none focus:ring-2 focus:ring-[#7e42ba]"
+          />
+          <input
+            type="text"
+            value={specialty}
+            onChange={(e) => setSpecialty(e.target.value)}
+            placeholder="Specialty (optional)"
+            className="px-3 py-2 rounded-lg border border-slate-300 text-sm text-[#2d3035] bg-white focus:outline-none focus:ring-2 focus:ring-[#7e42ba]"
+          />
+          <PasswordInput
+            value={pass}
+            onChange={(e) => setPass(e.target.value)}
+            placeholder="Password / PIN *"
+            className="px-3 py-2 rounded-lg border border-slate-300 text-sm text-[#2d3035] bg-white focus:outline-none focus:ring-2 focus:ring-[#7e42ba]"
+          />
+          <div className="col-span-2 flex justify-end">
+            <button
+              type="submit"
+              disabled={saving}
+              className="px-4 py-2 rounded-lg bg-[#ebddfa] hover:bg-[#E0C8FF] text-sm font-medium text-[#2d3035] disabled:opacity-60 cursor-pointer"
+            >
+              {saving ? 'Adding…' : 'Add Doctor'}
+            </button>
+          </div>
+        </form>
+
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center justify-between">
+            <h2 className="font-['Space_Grotesk'] text-sm font-semibold text-[#2d3035]">
+              Registered Doctors ({doctors.length})
+            </h2>
+            <button
+              type="button"
+              onClick={loadDoctors}
+              disabled={loadingList}
+              className="text-xs text-[#7e42ba] hover:underline disabled:opacity-50 cursor-pointer"
+            >
+              {loadingList ? 'Refreshing…' : 'Refresh'}
+            </button>
+          </div>
+
+          {loadingList && doctors.length === 0 ? (
+            <div className="text-sm text-slate-500 py-4 text-center">Loading doctors…</div>
+          ) : doctors.length === 0 ? (
+            <div className="text-sm text-slate-500 py-4 text-center border border-dashed border-slate-200 rounded-lg">
+              No doctors found in database.
+            </div>
+          ) : (
+            <div className="max-h-56 overflow-y-auto divide-y divide-slate-200 border border-slate-200 rounded-xl">
+              {doctors.map((d) => (
+                <div key={d.docId} className="flex items-center justify-between px-4 py-2.5 bg-white">
+                  <div className="min-w-0">
+                    <div className="text-sm font-medium text-[#2d3035] truncate">{d.name}</div>
+                    <div className="text-xs text-slate-500 truncate">
+                      ID: {d.id}{d.specialty ? ` • ${d.specialty}` : ''}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveDoctor(d)}
+                    disabled={deletingId === d.docId}
+                    className="px-3 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 text-xs font-medium disabled:opacity-50 cursor-pointer shrink-0"
+                  >
+                    {deletingId === d.docId ? 'Removing…' : 'Remove'}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
 function DoctorLoginScreen({ onBack, onLoginSuccess, onShowMessage }) {
   const [doctorId, setDoctorId] = useState('')
   const [password, setPassword] = useState('')
@@ -564,13 +869,13 @@ function DoctorLoginScreen({ onBack, onLoginSuccess, onShowMessage }) {
                 Password / PIN
               </label>
             </div>
-            <input
-              type="password"
+            <PasswordInput
+              wrapperClassName="flex-1"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••••"
               autoComplete="current-password"
-              className="flex-1 px-2.5 py-1.5 text-sm bg-white border-2 border-[#7e42ba] rounded-md text-[#2d3035] placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#7e42ba]"
+              className="px-2.5 py-1.5 text-sm bg-white border-2 border-[#7e42ba] rounded-md text-[#2d3035] placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#7e42ba]"
             />
           </div>
 
@@ -732,7 +1037,7 @@ function App() {
             {toastMessage}
           </div>
         )}
-        {(screen === 'welcome' || screen === 'register' || screen === 'login' || screen === 'doctor-login' || screen === 'guest' || screen === 'sync') && (
+        {(screen === 'welcome' || screen === 'register' || screen === 'login' || screen === 'doctor-login' || screen === 'admin' || screen === 'guest' || screen === 'sync') && (
           <header className="flex justify-center pt-6 pb-4 shrink-0">
             <img src="/Dark.png" alt="Health Dost" className="w-[293px] h-[122px] object-contain" />
           </header>
@@ -745,7 +1050,14 @@ function App() {
             onDoctorLogin={() => setScreen('doctor-login')}
             onOfflineGuest={() => setScreen('guest')}
             onSyncOffline={() => setScreen('sync')}
+            onAdmin={() => setScreen('admin')}
             onExitApp={handleExitApp}
+          />
+        )}
+        {screen === 'admin' && (
+          <AdminScreen
+            onBack={() => setScreen('welcome')}
+            onShowMessage={showToast}
           />
         )}
         {screen === 'doctor-login' && (
@@ -818,6 +1130,9 @@ function App() {
               patientId={patientId}
               nurseName={nurseName}
               patientProfile={patientProfile}
+              onUpdatePatientMetrics={({ height_cm, weight_kg }) => {
+                setPatientProfile((prev) => (prev ? { ...prev, height_cm, weight_kg } : prev))
+              }}
               onShowMessage={showToast}
               dashboardContainerRef={dashboardContainerRef}
               isOfflineGuest={isOfflineGuest}
@@ -843,6 +1158,9 @@ function App() {
               patientId={patientId}
               nurseName={nurseName}
               patientProfile={patientProfile}
+              onUpdatePatientMetrics={({ height_cm, weight_kg }) => {
+                setPatientProfile((prev) => (prev ? { ...prev, height_cm, weight_kg } : prev))
+              }}
               onShowMessage={showToast}
               onRefreshSessions={reloadPatientProfile}
             />

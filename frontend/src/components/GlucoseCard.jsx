@@ -5,9 +5,15 @@ export default function GlucoseCard({
   glucoseData,
   syncing = false,
   onSync,
+  manualMode = false,
+  manualValue = '',
+  onManualChange,
 }) {
-  const mgdl = glucoseData?.mgdl ?? null
-  const timestamp = glucoseData?.timestamp ?? null
+  const parsedManual = manualValue !== '' ? Number(manualValue) : null
+  const mgdl = manualMode
+    ? (parsedManual !== null && Number.isFinite(parsedManual) ? parsedManual : null)
+    : (glucoseData?.mgdl ?? null)
+  const timestamp = manualMode ? null : (glucoseData?.timestamp ?? null)
 
   const { status, statusBg, statusText } = useMemo(() => {
     return getGlucoseStatus(mgdl)
@@ -45,10 +51,23 @@ export default function GlucoseCard({
 
       {/* Value & Meter Time */}
       <div className="flex items-baseline justify-between gap-1 shrink-0">
-        <div className="flex items-baseline gap-0.5">
-          <span className="font-['Mulish'] text-[#2d3035] font-bold text-base">
-            {mgdl != null ? mgdl : '--'}
-          </span>
+        <div className="flex items-baseline gap-0.5 min-w-0">
+          {manualMode ? (
+            <input
+              type="number"
+              step="any"
+              min="0"
+              value={manualValue}
+              onChange={(e) => onManualChange?.(e.target.value)}
+              placeholder="--"
+              aria-label="Blood Glucose (mg/dL)"
+              className="w-14 font-['Mulish'] text-[#2d3035] font-bold text-base bg-slate-50 border border-slate-300 rounded px-1.5 py-0.5 focus:outline-none focus:ring-2 focus:ring-[#7e42ba]"
+            />
+          ) : (
+            <span className="font-['Mulish'] text-[#2d3035] font-bold text-base">
+              {mgdl != null ? mgdl : '--'}
+            </span>
+          )}
           <span className="font-['Mulish'] text-slate-500 text-xs">mg/dL</span>
         </div>
         {timeLabel ? (
@@ -66,22 +85,24 @@ export default function GlucoseCard({
           </span>
         </div>
 
-        <button
-          type="button"
-          onClick={onSync}
-          disabled={syncing}
-          className="font-['Space_Grotesk'] text-[8.5px] font-medium text-[#2d3035] bg-[#ebddfa] hover:bg-[#E0C8FF] px-2 py-0.5 rounded transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1 shrink-0 cursor-pointer"
-          title="Take the test on the meter, then press Sync."
-        >
-          {syncing ? (
-            <>
-              <span className="inline-block animate-spin w-2 h-2 border-[1.5px] border-[#2d3035] border-t-transparent rounded-full"></span>
-              <span>Syncing…</span>
-            </>
-          ) : (
-            <span>Sync</span>
-          )}
-        </button>
+        {!manualMode && (
+          <button
+            type="button"
+            onClick={onSync}
+            disabled={syncing}
+            className="font-['Space_Grotesk'] text-[8.5px] font-medium text-[#2d3035] bg-[#ebddfa] hover:bg-[#E0C8FF] px-2 py-0.5 rounded transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1 shrink-0 cursor-pointer"
+            title="Take the test on the meter, then press Sync."
+          >
+            {syncing ? (
+              <>
+                <span className="inline-block animate-spin w-2 h-2 border-[1.5px] border-[#2d3035] border-t-transparent rounded-full"></span>
+                <span>Syncing…</span>
+              </>
+            ) : (
+              <span>Sync</span>
+            )}
+          </button>
+        )}
       </div>
 
       {/* Instructions */}

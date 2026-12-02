@@ -188,7 +188,7 @@ export default function AddRecordsDialog({
           setScanConfig(data.config)
         }
       })
-      .catch(() => {})
+      .catch(() => { })
   }, [])
 
   // Revoke object URLs on unmount
@@ -351,7 +351,7 @@ export default function AddRecordsDialog({
     if (uploadTaskRef.current?.cancel) {
       try {
         uploadTaskRef.current.cancel()
-      } catch {}
+      } catch { }
     }
     uploadTaskRef.current = null
     setUploading(false)
@@ -532,6 +532,10 @@ export default function AddRecordsDialog({
     }
   }
 
+  function handleScanReports() {
+    //baad me terko banana hai jo bhi ye project lega (future plan)
+  }
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3"
@@ -564,11 +568,10 @@ export default function AddRecordsDialog({
           <button
             type="button"
             onClick={() => setActiveTab('files')}
-            className={`font-['Space_Grotesk'] text-xs font-medium pb-2 border-b-2 transition-colors ${
-              activeTab === 'files'
-                ? 'border-[#7e42ba] text-[#7e42ba] font-bold'
-                : 'border-transparent text-slate-500 hover:text-slate-800'
-            }`}
+            className={`font-['Space_Grotesk'] text-xs font-medium pb-2 border-b-2 transition-colors ${activeTab === 'files'
+              ? 'border-[#7e42ba] text-[#7e42ba] font-bold'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
           >
             📁 File / USB Drive
           </button>
@@ -576,11 +579,10 @@ export default function AddRecordsDialog({
             <button
               type="button"
               onClick={() => setActiveTab('scanner')}
-              className={`font-['Space_Grotesk'] text-xs font-medium pb-2 border-b-2 transition-colors ${
-                activeTab === 'scanner'
-                  ? 'border-[#7e42ba] text-[#7e42ba] font-bold'
-                  : 'border-transparent text-slate-500 hover:text-slate-800'
-              }`}
+              className={`font-['Space_Grotesk'] text-xs font-medium pb-2 border-b-2 transition-colors ${activeTab === 'scanner'
+                ? 'border-[#7e42ba] text-[#7e42ba] font-bold'
+                : 'border-transparent text-slate-500 hover:text-slate-800'
+                }`}
             >
               🖨 Scanner
             </button>
@@ -593,33 +595,43 @@ export default function AddRecordsDialog({
           <div className="w-[58%] flex flex-col p-3.5 overflow-hidden">
             {/* Source controls */}
             {activeTab === 'files' && !showUsbBrowser && (
-              <div className="shrink-0 flex items-center gap-2 mb-3">
-                <input
-                  type="file"
-                  ref={fileInputRef}
-                  onChange={handleFileSelect}
-                  accept="application/pdf,image/jpeg,image/png,image/heic"
-                  multiple
-                  className="hidden"
-                />
+              <div className="shrink-0 flex flex-col gap-2 mb-3">
+                <div className="flex items-center gap-2">
+                  <input
+                    type="file"
+                    ref={fileInputRef}
+                    onChange={handleFileSelect}
+                    accept="application/pdf,image/jpeg,image/png,image/heic"
+                    multiple
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={uploading}
+                    className="flex-1 py-2 px-3 bg-[#ebddfa] hover:bg-[#E0C8FF] text-[#2d3035] rounded-lg text-xs font-['Space_Grotesk'] font-medium transition-colors"
+                  >
+                    ➕ Choose Local Files (PDF / Image)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowUsbBrowser(true)
+                      loadUsbFiles()
+                    }}
+                    disabled={uploading}
+                    className="py-2 px-3 bg-slate-100 hover:bg-slate-200 text-[#2d3035] rounded-lg text-xs font-['Space_Grotesk'] font-medium transition-colors border border-slate-200"
+                  >
+                    💾 Browse USB Drive
+                  </button>
+                </div>
                 <button
                   type="button"
-                  onClick={() => fileInputRef.current?.click()}
+                  onClick={handleScanReports}
                   disabled={uploading}
-                  className="flex-1 py-2 px-3 bg-[#ebddfa] hover:bg-[#E0C8FF] text-[#2d3035] rounded-lg text-xs font-['Space_Grotesk'] font-medium transition-colors"
+                  className="w-full py-2 px-3 bg-slate-100 hover:bg-slate-200 text-[#2d3035] rounded-lg text-xs font-['Space_Grotesk'] font-medium transition-colors border border-slate-200 cursor-pointer"
                 >
-                  ➕ Choose Local Files (PDF / Image)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowUsbBrowser(true)
-                    loadUsbFiles()
-                  }}
-                  disabled={uploading}
-                  className="py-2 px-3 bg-slate-100 hover:bg-slate-200 text-[#2d3035] rounded-lg text-xs font-['Space_Grotesk'] font-medium transition-colors border border-slate-200"
-                >
-                  💾 Browse USB Drive
+                  Scan Reports
                 </button>
               </div>
             )}

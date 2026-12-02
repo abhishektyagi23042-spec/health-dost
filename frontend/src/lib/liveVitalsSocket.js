@@ -23,13 +23,22 @@ const INITIAL_STATUS = { connected: false, port: '', lastFrameAt: null, message:
  * React hook for live vitals from Arduino via Pi server.
  * @returns {{ arduinoStatus: Object, vitals: Object, requestReset: function, requestReconnect: function }}
  */
-export function useLiveVitals() {
+export function useLiveVitals({ enabled = true } = {}) {
   const [arduinoStatus, setArduinoStatus] = useState(INITIAL_STATUS)
   const [vitals, setVitals] = useState(INITIAL_VITALS)
   const [ecgSamples, setEcgSamples] = useState([])
   const socketRef = useRef(null)
 
   useEffect(() => {
+    if (!enabled) {
+      socketRef.current?.disconnect()
+      socketRef.current = null
+      setArduinoStatus(INITIAL_STATUS)
+      setVitals(INITIAL_VITALS)
+      setEcgSamples([])
+      return undefined
+    }
+
     const socket = io(SOCKET_URL)
     socketRef.current = socket
 
@@ -56,7 +65,7 @@ export function useLiveVitals() {
       socket.disconnect()
       socketRef.current = null
     }
-  }, [])
+  }, [enabled])
 
   return {
     arduinoStatus,

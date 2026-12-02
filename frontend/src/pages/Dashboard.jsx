@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react'
 import html2canvas from 'html2canvas'
-import { doc, getDoc, writeBatch, arrayUnion, serverTimestamp } from 'firebase/firestore'
+import { doc, getDoc, updateDoc, writeBatch, arrayUnion, serverTimestamp } from 'firebase/firestore'
 import { db } from '../lib/firebase'
 import { uploadStorageFile, getStorageFileUrl } from '../lib/supabase'
 import { generateSessionId } from '../lib/idUtils'
@@ -32,7 +32,23 @@ const LOGO_HEIGHT = 50;
 const ECG_Y_MIN = 0;
 const ECG_Y_MAX = 1023;
 
-function HealthCard({ icon, iconBg, title, value, unit, status, statusBg, statusText }) {
+function HealthCard({
+  icon,
+  iconBg,
+  title,
+  value,
+  unit,
+  status,
+  statusBg,
+  statusText,
+  editable = false,
+  inputValue = '',
+  onInputChange,
+  inputType = 'number',
+  inputStep = 'any',
+  inputPlaceholder = '0',
+  inputWidthClass = 'w-14',
+}) {
   return (
     <div className="h-[120px] bg-white rounded-xl shadow-md p-3 flex flex-col justify-between min-w-0 flex-1">
       <div className="flex items-center gap-2 shrink-0">
@@ -43,8 +59,21 @@ function HealthCard({ icon, iconBg, title, value, unit, status, statusBg, status
           {title}
         </span>
       </div>
-      <div className="flex items-baseline gap-1 shrink-0">
-        <span className="font-['Mulish'] text-[#2d3035] font-bold text-base">{value}</span>
+      <div className="flex items-baseline gap-1 shrink-0 min-w-0">
+        {editable ? (
+          <input
+            type={inputType}
+            step={inputType === 'number' ? inputStep : undefined}
+            min={inputType === 'number' ? '0' : undefined}
+            value={inputValue}
+            onChange={(e) => onInputChange?.(e.target.value)}
+            placeholder={inputPlaceholder}
+            aria-label={title}
+            className={`${inputWidthClass} font-['Mulish'] text-[#2d3035] font-bold text-sm bg-slate-50 border border-slate-300 rounded px-1.5 py-0.5 focus:outline-none focus:ring-2 focus:ring-[#7e42ba]`}
+          />
+        ) : (
+          <span className="font-['Mulish'] text-[#2d3035] font-bold text-base">{value}</span>
+        )}
         <span className="font-['Mulish'] text-slate-500 text-xs">{unit}</span>
       </div>
       <div className={`w-fit shrink-0 flex items-center justify-center py-1 px-2 rounded-md ${statusBg} ${statusText}`}>
@@ -207,19 +236,30 @@ export default function Dashboard({
   patientId,
   nurseName,
   patientProfile,
+  onUpdatePatientMetrics,
   onShowMessage,
   dashboardContainerRef,
   isOfflineGuest = false,
 }) {
   const [isExpanded, setIsExpanded] = useState(false)
   const [lastVitals, setLastVitals] = useState(null)
+  const [inputMode, setInputMode] = useState('arduino')
+  const isManualMode = inputMode === 'manual'
+  const [manualVitals, setManualVitals] = useState({
+    bloodPressure: '',
+    temperature: '',
+    bloodOxygen: '',
+    stressLevel: '',
+    heartRate: '',
+    glucose: '',
+  })
   const {
     arduinoStatus,
     liveVitals,
     ecgSamples,
     requestReset,
     requestReconnect,
-  } = useLiveVitals()
+  } = useLiveVitals({ enabled: !isManualMode })
   // [glucose] Hook for glucometer reading, sync, and clear
   const {
     glucoseData,
@@ -252,6 +292,52 @@ export default function Dashboard({
   const [saveLoading, setSaveLoading] = useState(false)
   // [records] State for Add Records dialog modal
   const [showAddRecords, setShowAddRecords] = useState(false)
+  const [editMetricsOpen, setEditMetricsOpen] = useState(false)
+  const [editMetricsField, setEditMetricsField] = useState('height')
+  const [editHeightInput, setEditHeightInput] = useState('')
+  const [editWeightInput, setEditWeightInput] = useState('')
+  const [savingMetrics, setSavingMetrics] = useState(false)
+
+  function handleOpenEditMetrics(field) {
+    setEditMetricsField(field)
+    setEditHeightInput(height > 0 ? String(height) : '')
+    setEditWeightInput(weight > 0 ? String(weight) : '')
+    setEditMetricsOpen(true)
+  }
+
+  async function handleSaveMetrics(e) {
+    e.preventDefault()
+    const nextHeight = Number(editHeightInput.trim())
+    const nextWeight = Number(editWeightInput.trim())
+    if (
+      !editHeightInput.trim() ||
+      !editWeightInput.trim() ||
+      !Number.isFinite(nextHeight) ||
+      !Number.isFinite(nextWeight) ||
+      nextHeight <= 0 ||
+      nextWeight <= 0
+    ) {
+      onShowMessage?.('Please enter valid positive numbers for height and weight')
+      return
+    }
+
+    setSavingMetrics(true)
+    try {
+      if (!isOfflineGuest && patientId) {
+        await updateDoc(doc(db, 'patients', patientId), {
+          height_cm: nextHeight,
+          weight_kg: nextWeight,
+        })
+      }
+      onUpdatePatientMetrics?.({ height_cm: nextHeight, weight_kg: nextWeight })
+      setEditMetricsOpen(false)
+      onShowMessage?.('Height and weight updated')
+    } catch (err) {
+      onShowMessage?.(err?.message || 'Failed to update height and weight')
+    } finally {
+      setSavingMetrics(false)
+    }
+  }
 
   // [records] Open Add Records dialog requiring valid patient
   function handleOpenAddRecords() {
@@ -315,16 +401,40 @@ export default function Dashboard({
     }
   }
 
+  function getActiveVitalsSnapshot() {
+    if (!isManualMode) return { ...liveVitals }
+    return {
+      bloodPressure: manualVitals.bloodPressure.trim() || '0/0',
+      temperature: Number(manualVitals.temperature) || 0,
+      bloodOxygen: Number(manualVitals.bloodOxygen) || 0,
+      stressLevel: Number(manualVitals.stressLevel) || 0,
+      heartRate: Number(manualVitals.heartRate) || 0,
+    }
+  }
+
+  function getActiveGlucose() {
+    if (!isManualMode) {
+      return { entry: glucoseEntry, meta: glucoseMeta }
+    }
+    const val = manualVitals.glucose !== '' ? Number(manualVitals.glucose) : null
+    const valid = val !== null && Number.isFinite(val) ? val : null
+    return {
+      entry: [valid, valid != null ? getGlucoseStatus(valid).status : 'not measured'],
+      meta: valid != null ? { timestamp: new Date().toISOString(), device: 'manual', seq: null } : null,
+    }
+  }
+
   async function handleGenerate() {
     if (isOfflineGuest) return
     setGenerateLoading(true)
     try {
-      const liveSnapshot = { ...liveVitals }
+      const liveSnapshot = getActiveVitalsSnapshot()
+      const activeGlucose = getActiveGlucose()
       // [glucose] Include glucose in vitals for Gemini diagnosis
       const vitals = {
         ...mapLiveSnapshotToSavedVitals(liveSnapshot, bmi),
-        glucose: glucoseEntry,
-        glucoseMeta,
+        glucose: activeGlucose.entry,
+        glucoseMeta: activeGlucose.meta,
       }
       setLastVitals(vitals)
       const diagnosis = await getDiagnosisFromVitals(vitals)
@@ -339,7 +449,8 @@ export default function Dashboard({
       onShowMessage?.('Patient not found')
       return
     }
-    const liveSnapshot = { ...liveVitals }
+    const liveSnapshot = getActiveVitalsSnapshot()
+    const activeGlucose = getActiveGlucose()
     const savedVitals = mapLiveSnapshotToSavedVitals(liveSnapshot, bmi)
     saveTimedOutRef.current = false
     setSaveLoading(true)
@@ -388,8 +499,8 @@ export default function Dashboard({
           diagnosisText: diagnosis,
           mode: 'offline',
           // [glucose] Include glucose reading and metadata in offline session
-          glucose: glucoseEntry,
-          glucoseMeta,
+          glucose: activeGlucose.entry,
+          glucoseMeta: activeGlucose.meta,
         }
         const offlineSaveRes = await fetch(`${import.meta.env.VITE_SOCKET_URL || 'http://localhost:5175'}/offline-saves`, {
           method: 'POST',
@@ -446,8 +557,8 @@ export default function Dashboard({
           height_cm: patientData.height_cm ?? (height || 0),
           weight_kg: patientData.weight_kg ?? (weight || 0),
           // [glucose] Include glucose reading and metadata in cloud session
-          glucose: glucoseEntry,
-          glucoseMeta,
+          glucose: activeGlucose.entry,
+          glucoseMeta: activeGlucose.meta,
         }
         const sessionDocRef = doc(db, 'patients', patientId, 'sessions', sessionId)
         const batch = writeBatch(db)
@@ -478,8 +589,8 @@ export default function Dashboard({
           temperature: savedVitals.temperature,
           diagnosisText: diagnosis,
           mode: 'offline',
-          glucose: glucoseEntry,
-          glucoseMeta,
+          glucose: activeGlucose.entry,
+          glucoseMeta: activeGlucose.meta,
         }
         await fetch(`${import.meta.env.VITE_SOCKET_URL || 'http://localhost:5175'}/offline-saves`, {
           method: 'POST',
@@ -523,7 +634,8 @@ export default function Dashboard({
     }
 
     const normalizeVital = (v) => (Array.isArray(v) ? v[0] : v)
-    const liveSnapshot = { ...liveVitals }
+    const liveSnapshot = getActiveVitalsSnapshot()
+    const activeGlucose = getActiveGlucose()
     const savedVitals = mapLiveSnapshotToSavedVitals(liveSnapshot, bmi)
     const diagnosis = lastVitals ? diagnosisText : 'Not Generated'
 
@@ -549,8 +661,8 @@ export default function Dashboard({
             stressLevel: normalizeVital(savedVitals.stressLevel),
             temperature: normalizeVital(savedVitals.temperature),
             // [glucose] Pass glucose reading and metadata to print receipt
-            glucose: glucoseEntry,
-            glucoseMeta,
+            glucose: activeGlucose.entry,
+            glucoseMeta: activeGlucose.meta,
             diagnosisText: diagnosis,
           },
         }),
@@ -563,7 +675,7 @@ export default function Dashboard({
     }
   }
 
-  const v = liveVitals
+  const v = getActiveVitalsSnapshot()
   const bpVal = v?.bloodPressure ?? '0/0'
   const [bpSys, bpDia] = String(bpVal).split('/').map((x) => parseInt(x, 10) || 0)
   const bp = {
@@ -597,33 +709,71 @@ export default function Dashboard({
                 {todayLabel}
               </span>
             </div>
-            {/* Arduino connection status – between header and cards */}
+            {/* Arduino / Manual mode status bar – between header and cards */}
             <div className="shrink-0 flex items-center gap-3 py-2 px-3 bg-white/60 rounded-lg">
-              <span className="flex items-center gap-2 font-['Mulish'] text-sm text-[#2d3035]">
-                <span
-                  className={`w-2.5 h-2.5 rounded-full ${arduinoStatus?.connected ? 'bg-green-500' : 'bg-red-500'}`}
-                  aria-hidden="true"
-                ></span>
-                Arduino: {arduinoStatus?.connected ? 'Connected' : 'Disconnected'}
-                {arduinoStatus?.port && (
-                  <span className="text-slate-500 text-xs">({arduinoStatus.port})</span>
-                )}
-              </span>
-              <button
-                type="button"
-                onClick={requestReset}
-                disabled={!arduinoStatus?.connected}
-                className="font-['Space_Grotesk'] text-xs text-[#2d3035] bg-[#ebddfa] hover:bg-[#E0C8FF] px-2 py-1 rounded disabled:opacity-50 disabled:cursor-not-allowed"
+              {isManualMode ? (
+                <span className="flex items-center gap-2 font-['Mulish'] text-sm text-[#2d3035]">
+                  <span className="w-2.5 h-2.5 rounded-full bg-[#7e42ba]" aria-hidden="true"></span>
+                  Manual Entry Mode
+                  <span className="text-slate-500 text-xs">(Arduino disconnected)</span>
+                </span>
+              ) : (
+                <>
+                  <span className="flex items-center gap-2 font-['Mulish'] text-sm text-[#2d3035]">
+                    <span
+                      className={`w-2.5 h-2.5 rounded-full ${arduinoStatus?.connected ? 'bg-green-500' : 'bg-red-500'}`}
+                      aria-hidden="true"
+                    ></span>
+                    Arduino: {arduinoStatus?.connected ? 'Connected' : 'Disconnected'}
+                    {arduinoStatus?.port && (
+                      <span className="text-slate-500 text-xs">({arduinoStatus.port})</span>
+                    )}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={requestReset}
+                    disabled={!arduinoStatus?.connected}
+                    className="font-['Space_Grotesk'] text-xs text-[#2d3035] bg-[#ebddfa] hover:bg-[#E0C8FF] px-2 py-1 rounded disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    Reset Arduino
+                  </button>
+                  <button
+                    type="button"
+                    onClick={requestReconnect}
+                    className="font-['Space_Grotesk'] text-xs text-[#2d3035] bg-[#ebddfa] hover:bg-[#E0C8FF] px-2 py-1 rounded disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    Reset Connection
+                  </button>
+                </>
+              )}
+              <div
+                className="ml-auto flex items-center bg-slate-200/80 rounded-lg p-0.5 shrink-0"
+                role="group"
+                aria-label="Vitals input mode"
               >
-                Reset Arduino
-              </button>
-              <button
-                type="button"
-                onClick={requestReconnect}
-                className="font-['Space_Grotesk'] text-xs text-[#2d3035] bg-[#ebddfa] hover:bg-[#E0C8FF] px-2 py-1 rounded disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                Reset Connection
-              </button>
+                <button
+                  type="button"
+                  onClick={() => setInputMode('arduino')}
+                  className={`font-['Space_Grotesk'] text-xs px-2.5 py-1 rounded-md transition-colors cursor-pointer ${
+                    !isManualMode
+                      ? 'bg-[#3F215D] text-white font-medium shadow-sm'
+                      : 'text-slate-600 hover:text-[#2d3035]'
+                  }`}
+                >
+                  Arduino
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInputMode('manual')}
+                  className={`font-['Space_Grotesk'] text-xs px-2.5 py-1 rounded-md transition-colors cursor-pointer ${
+                    isManualMode
+                      ? 'bg-[#3F215D] text-white font-medium shadow-sm'
+                      : 'text-slate-600 hover:text-[#2d3035]'
+                  }`}
+                >
+                  Manual
+                </button>
+              </div>
             </div>
             {/* Health metric cards + Live Heart Rate + Upcoming Appointment */}
             <div className="flex flex-col gap-2 flex-1 min-h-0 overflow-auto">
@@ -637,12 +787,21 @@ export default function Dashboard({
                 status={bp.status}
                 statusBg="bg-[#FFFBEB]"
                 statusText="text-orange-600"
+                editable={isManualMode}
+                inputType="text"
+                inputPlaceholder="120/80"
+                inputWidthClass="w-16"
+                inputValue={manualVitals.bloodPressure}
+                onInputChange={(val) => setManualVitals((prev) => ({ ...prev, bloodPressure: val }))}
               />
               {/* [glucose] Additive GlucoseCard placed between Blood Pressure and Temperature */}
               <GlucoseCard
                 glucoseData={glucoseData}
                 syncing={glucoseSyncing}
                 onSync={syncGlucose}
+                manualMode={isManualMode}
+                manualValue={manualVitals.glucose}
+                onManualChange={(val) => setManualVitals((prev) => ({ ...prev, glucose: val }))}
               />
               <HealthCard
                 icon="/icons/temperature.png"
@@ -653,6 +812,10 @@ export default function Dashboard({
                 status={temp.status}
                 statusBg="bg-[#F5F3FF]"
                 statusText="text-purple-600"
+                editable={isManualMode}
+                inputPlaceholder="98.6"
+                inputValue={manualVitals.temperature}
+                onInputChange={(val) => setManualVitals((prev) => ({ ...prev, temperature: val }))}
               />
               <HealthCard
                 icon="/icons/blood_oxygen.png"
@@ -663,6 +826,10 @@ export default function Dashboard({
                 status={bo.status}
                 statusBg="bg-[#E0E7EB]"
                 statusText="text-slate-600"
+                editable={isManualMode}
+                inputPlaceholder="98"
+                inputValue={manualVitals.bloodOxygen}
+                onInputChange={(val) => setManualVitals((prev) => ({ ...prev, bloodOxygen: val }))}
               />
               <HealthCard
                 icon="/icons/stress_level.png"
@@ -673,6 +840,10 @@ export default function Dashboard({
                 status={stress.status}
                 statusBg="bg-[#ECFDF5]"
                 statusText="text-green-700"
+                editable={isManualMode}
+                inputPlaceholder="20"
+                inputValue={manualVitals.stressLevel}
+                onInputChange={(val) => setManualVitals((prev) => ({ ...prev, stressLevel: val }))}
               />
             </div>
             {/* Live Heart Rate card – expands to fill gap above Upcoming Appointments */}
@@ -682,11 +853,27 @@ export default function Dashboard({
                   <img src="/icons/heart_rate.png" alt="" className="w-[18px] h-[18px] object-contain" />
                 </div>
                 <span className="font-['Mulish'] text-xs leading-tight text-[#2d3035] font-bold flex-1 text-right">
-                  Live Heart Rate
+                  {isManualMode ? 'Heart Rate (Manual)' : 'Live Heart Rate'}
                 </span>
               </div>
               <div className="flex items-center justify-between gap-2 shrink-0">
-                <span className="font-['Mulish'] text-[#2d3035] font-bold text-sm">{hr.value} <span className="text-slate-500 font-normal text-xs">bpm</span></span>
+                {isManualMode ? (
+                  <div className="flex items-baseline gap-1">
+                    <input
+                      type="number"
+                      step="1"
+                      min="0"
+                      value={manualVitals.heartRate}
+                      onChange={(e) => setManualVitals((prev) => ({ ...prev, heartRate: e.target.value }))}
+                      placeholder="72"
+                      aria-label="Heart Rate (bpm)"
+                      className="w-16 font-['Mulish'] text-[#2d3035] font-bold text-sm bg-slate-50 border border-slate-300 rounded px-1.5 py-0.5 focus:outline-none focus:ring-2 focus:ring-[#7e42ba]"
+                    />
+                    <span className="text-slate-500 font-normal text-xs">bpm</span>
+                  </div>
+                ) : (
+                  <span className="font-['Mulish'] text-[#2d3035] font-bold text-sm">{hr.value} <span className="text-slate-500 font-normal text-xs">bpm</span></span>
+                )}
                 <div className="w-fit flex items-center justify-center py-0.5 px-1.5 rounded-md bg-[#FEE2E2] text-red-600">
                   <span className="font-['Mulish'] text-[8px] font-medium leading-tight">{hr.status}</span>
                 </div>
@@ -736,6 +923,8 @@ export default function Dashboard({
                 <div className="flex flex-col gap-2 flex-1 min-w-0">
                   <button
                     type="button"
+                    onClick={() => handleOpenEditMetrics('height')}
+                    title="Edit height & weight"
                     className="flex-1 min-h-0 bg-[#B9EFBD] rounded-2xl px-2.5 py-1.5 flex items-center justify-between gap-1 hover:brightness-95 active:scale-[0.98] transition-all cursor-pointer border-0 text-left"
                   >
                     <span className="font-['Space_Grotesk'] text-[11px] text-[#2d3035] font-medium">Height</span>
@@ -753,6 +942,8 @@ export default function Dashboard({
                   </button>
                   <button
                     type="button"
+                    onClick={() => handleOpenEditMetrics('weight')}
+                    title="Edit height & weight"
                     className="flex-1 min-h-0 bg-[#EDA9AC] rounded-2xl px-2.5 py-1.5 flex items-center justify-between gap-1 hover:brightness-95 active:scale-[0.98] transition-all cursor-pointer border-0 text-left"
                   >
                     <span className="font-['Space_Grotesk'] text-[11px] text-[#2d3035] font-medium">Weight</span>
@@ -825,12 +1016,12 @@ export default function Dashboard({
               <p className="font-mulish text-[8.5px] text-white/60 shrink-0 leading-tight">
                 This summary is for informational use only and does not replace professional medical advice.
               </p>
-              <div className="flex justify-center w-full shrink-0 gap-2">
+              <div className="flex flex-wrap items-center justify-center w-full shrink-0 gap-1.5">
                 <button
                   type="button"
                   onClick={handlePrintVitals}
                   disabled={generateLoading || saveLoading}
-                  className="font-['Space_Grotesk'] text-xs text-[#2d3035] bg-white/90 hover:bg-white px-3 py-1.5 rounded-lg w-fit disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
+                  className="font-['Space_Grotesk'] text-[11px] font-semibold text-[#111827] bg-white/95 hover:bg-white px-2.5 py-1.5 rounded-lg disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
                 >
                   Print
                 </button>
@@ -839,7 +1030,7 @@ export default function Dashboard({
                   type="button"
                   onClick={handleOpenAddRecords}
                   disabled={generateLoading || saveLoading}
-                  className="font-['Space_Grotesk'] text-xs text-[#2d3035] bg-white/90 hover:bg-white px-3 py-1.5 rounded-lg w-fit disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
+                  className="font-['Space_Grotesk'] text-[11px] font-semibold text-[#111827] bg-white/95 hover:bg-white px-2.5 py-1.5 rounded-lg disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
                 >
                   Add Records
                 </button>
@@ -847,7 +1038,7 @@ export default function Dashboard({
                   type="button"
                   onClick={handleSaveSession}
                   disabled={generateLoading || saveLoading}
-                  className="font-['Space_Grotesk'] text-xs text-[#2d3035] bg-[#ebddfa] hover:bg-[#E0C8FF] px-3 py-1.5 rounded-lg w-fit disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
+                  className="font-['Space_Grotesk'] text-[11px] font-semibold text-[#111827] bg-[#ebddfa] hover:bg-[#E0C8FF] px-2.5 py-1.5 rounded-lg disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
                 >
                   {saveLoading ? (isOfflineGuest ? 'Saving…' : 'Saving…') : (isOfflineGuest ? 'Save to Local Device' : 'Save and Upload to Cloud')}
                 </button>
@@ -952,6 +1143,74 @@ export default function Dashboard({
           onClose={() => setShowAddRecords(false)}
           onShowMessage={onShowMessage}
         />
+      )}
+
+      {/* Edit Height & Weight Modal */}
+      {editMetricsOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="edit-metrics-title"
+        >
+          <form
+            onSubmit={handleSaveMetrics}
+            className="bg-white rounded-2xl shadow-xl w-full max-w-sm p-6 flex flex-col gap-4"
+          >
+            <h2 id="edit-metrics-title" className="font-['Space_Grotesk'] text-lg font-bold text-[#2d3035]">
+              Update Height &amp; Weight
+            </h2>
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="edit-height-input" className="font-['Space_Grotesk'] text-xs font-medium text-slate-600">
+                Height (cm)
+              </label>
+              <input
+                id="edit-height-input"
+                type="number"
+                step="any"
+                min="1"
+                autoFocus={editMetricsField === 'height'}
+                value={editHeightInput}
+                onChange={(e) => setEditHeightInput(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-[#2d3035] focus:outline-none focus:ring-2 focus:ring-[#7e42ba]"
+                placeholder="e.g. 156"
+              />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="edit-weight-input" className="font-['Space_Grotesk'] text-xs font-medium text-slate-600">
+                Weight (kg)
+              </label>
+              <input
+                id="edit-weight-input"
+                type="number"
+                step="any"
+                min="1"
+                autoFocus={editMetricsField === 'weight'}
+                value={editWeightInput}
+                onChange={(e) => setEditWeightInput(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-[#2d3035] focus:outline-none focus:ring-2 focus:ring-[#7e42ba]"
+                placeholder="e.g. 59"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditMetricsOpen(false)}
+                disabled={savingMetrics}
+                className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-['Space_Grotesk'] text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingMetrics}
+                className="px-4 py-2 rounded-lg bg-[#ebddfa] hover:bg-[#E0C8FF] text-xs font-['Space_Grotesk'] font-medium text-[#2d3035] disabled:opacity-60 cursor-pointer"
+              >
+                {savingMetrics ? 'Saving…' : 'Save'}
+              </button>
+            </div>
+          </form>
+        </div>
       )}
     </div>
   );
